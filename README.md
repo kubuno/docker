@@ -37,7 +37,8 @@ credentials). The image therefore reproduces the native install layout and runs
 process, configuration entirely through environment variables.
 
 The image aggregates the **core and 22 modules** (`kubuno/core`, `kubuno/drive`,
-`kubuno/calendar`, …, `kubuno/stt`). Each component is built from the **git tag
+`kubuno/calendar`, …, `kubuno/stt`). Components organised by platform (`server/` and `web/`, the layout of every
+Kubuno repository) and those still built from their root and `frontend/` are both supported. Each component is built from the **git tag
 pinned in [`VERSIONS`](VERSIONS)** - never from a moving branch - and the manifest is
 copied into the image (`cat /etc/kubuno/VERSIONS`), so a running container always
 says exactly which version of every component it contains.
@@ -130,6 +131,7 @@ git push origin v0.1.0
 | `docker-compose.local.yml` | Use a locally pre-built image |
 | `docker-compose.demo.yml` | Hardened public-demo deployment (see `DEMO.md`) |
 | `install.sh` | One-line server installer |
+| `install-demo.sh`, `demo-cleanup.sh` | Install and clean up the hardened public demo |
 | `_tools/docker/build.sh` | Shared, disk-bounded build script |
 | `_tools/docker/publish.sh` | Manual build + tag + push |
 | `sync.sh` | Refresh the tooling from a sibling workspace checkout |
