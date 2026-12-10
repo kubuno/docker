@@ -10,7 +10,7 @@ Status of protection in the demo (see [`DEMO.md`](DEMO.md)):
 | Layer | Covers |
 |---|---|
 | Core demo mode (`KV__SERVER__DEMO_MODE=true`) | the core's own connectors (section "core" below) |
-| Module demo mode (`KUBUNO_DEMO_MODE=1`, handed to each module) | implemented for **mail** only; every other module still has to read the variable |
+| Module demo mode (`KUBUNO_DEMO_MODE=1`, handed to each module) | implemented for **mail, drive, calendar, chat, assistant, keestore, p2pnas, stt, office** (refusals) and **maps, photos, notes, wiki, forum, contacts, tasks, app** (flag read, sample data where useful); flow, forms, media, books, code are handled separately |
 | Egress firewall for the demo user (`install-demo.sh --egress-firewall`) | all modules: only TCP 80/443 to public addresses can leave, nothing reaches the LAN, the VPN ranges, the host itself or other loopback ports |
 
 Until a module reads `KUBUNO_DEMO_MODE`, the firewall is the only barrier for the
@@ -32,20 +32,20 @@ spawning, OAuth, SMTP/IMAP, webhooks, then reading the handlers). Items marked
 | core | remote storage mounts, OAuth/LDAP providers, mail relay, marketplace | demo mode (done) |
 | mail | IMAP/SMTP accounts, OAuth, send-as, forwarding, own SMTP/IMAP/POP3, outbound queue | demo mode (done) |
 | flow | HTTP request node, 100+ SaaS nodes, AI nodes, DB/IMAP/SSE nodes, credentials test (raw TCP) | demo mode (done) |
-| drive | import from URL, remote storage connections (WebDAV, SFTP, FTP, SMB, NFS, cloud drives) | `import_url_enabled=false`; mounts: none |
+| drive | import from URL, remote storage connections (WebDAV, SFTP, FTP, SMB, NFS, cloud drives) | demo mode (done: import-url, remotes, SMB refused; embeddings off) |
 | forms | webhook on every public submission, no URL validation | demo mode (done) |
 | code | git clone of any https host, extension install from a registry | demo mode (done) |
-| calendar | ICS/webcal subscription by URL, weather (Open-Meteo) | `allow_calendar_subscriptions=false` |
-| chat | link preview (server-side fetch), GIF search, STUN/TURN | `allow_link_previews=false`, empty `chat.giphy_api_key`, empty `ice_*` |
+| calendar | ICS/webcal subscription by URL, weather (Open-Meteo) | demo mode (done: subscribe, refresh, geocode refused; sync worker off) |
+| chat | link preview (server-side fetch), GIF search, STUN/TURN | demo mode (done: no link fetch, GIF refused, no ICE servers) |
 | media | web radio and IPTV stream proxies (user URL), metadata and lyrics scrapers | demo mode (done) |
 | books | cover download from a client-supplied URL, online metadata | demo mode (done) |
-| assistant | AI provider key and base URL (admin) | `allow_cloud_providers=false` |
-| p2pnas | outbound peer handshake and manifest restore to user-given addresses, mDNS | `discovery.mdns=false`, keep peers empty |
-| maps | tile, geocoding, routing, POI proxies (fixed hosts) plus direct browser calls | override URLs, CSP |
-| keestore | breach check (HaveIBeenPwned, k-anonymity) | `enable_hibp=false` |
-| office | Monaco editor loaded from a public CDN (browser side) | bundle locally |
-| stt | model download from a fixed host (admin) | pre-install models |
-| app, notes, paintsharp, photos, contacts, forum, tasks, wiki | none found | n/a |
+| assistant | AI provider key and base URL (admin) | demo mode (done: provider settings read-only, no remote provider) |
+| p2pnas | outbound peer handshake and manifest restore to user-given addresses, mDNS | demo mode (done: peers, restore, repair, rebalance refused; listener, mDNS, DHT off) |
+| maps | tile, geocoding, routing, POI proxies (fixed hosts) plus direct browser calls | fixed public hosts, no user URL; demo mode seeds a sample collection; CSP for browser calls |
+| keestore | breach check (HaveIBeenPwned, k-anonymity) | demo mode (done: breach check refused) |
+| office | Third-party font import by URL, Monaco editor loaded from a public CDN (browser side) | demo mode (done: font-by-URL refused); Monaco still from CDN: bundle locally |
+| stt | model download from a fixed host (admin) | demo mode (done: download refused) |
+| app, notes, paintsharp, photos, contacts, forum, tasks, wiki | none found (app editor can embed YouTube/Vimeo/maps iframes browser side) | n/a |
 
 ## core (`core/server`, `core/web`)
 
@@ -109,9 +109,10 @@ block internal addresses but any public host is reachable.
 
 ## drive (`drive/server`, `drive/web`)
 
-- Import a file from a URL (follows up to 5 redirects; the private-address check is hostname/literal-IP only, no DNS resolution and no re-check of redirect targets) | `drive/server/src/handlers/import_url.rs` (`POST /import-url`) | `drive/web/src/dialogs/ImportUrlModal.ts` | High | `import_url_enabled=false`
-- Remote storage connections (webdav, nextcloud, owncloud, sftp, ftp, smb, nfs, gdrive, dropbox): test, browse, read, write | `drive/server/src/handlers/remotes.rs`, `resolve.rs` (backed by the core mounts above) | `drive/web/src/dialogs/RemoteStoragePanel.tsx` (slot registered in `drive/web/src/entry.ts`) | High | no flag; blocked at the core only through demo mode
-- Semantic-search embeddings posted to an endpoint | `drive/server/src/services/embeddings.rs` | none | Medium | active only when `KUBUNO_EMBEDDINGS_URL` is set (leave unset)
+- Import a file from a URL (follows up to 5 redirects; resolved addresses are checked against private, loopback, link-local and CGNAT ranges, every redirect hop is re-validated and the connection is pinned) | `drive/server/src/handlers/import_url.rs` (`POST /import-url`) | `drive/web/src/dialogs/ImportUrlModal.ts` | High | demo mode (403 `DEMO_DISABLED`) or `import_url_enabled=false`
+- Remote storage connections (webdav, nextcloud, owncloud, sftp, ftp, smb, nfs, gdrive, dropbox): test, browse, read, write | `drive/server/src/handlers/remotes.rs`, `resolve.rs` (backed by the core mounts above) | `drive/web/src/dialogs/RemoteStoragePanel.tsx` (slot registered in `drive/web/src/entry.ts`) | High | demo mode (drive refuses `/remotes` writes and `/smb`; the core blocks the mounts too)
+- Semantic-search embeddings posted to an endpoint | `drive/server/src/services/embeddings.rs` | none | Medium | off in demo mode; otherwise active only when `KUBUNO_EMBEDDINGS_URL` is set
+- Demo flag: public `GET /drive/demo`; a small "Demo files" folder is seeded per user.
 
 ## forms (`forms/server`, `forms/web`)
 
@@ -132,15 +133,16 @@ answer 403 `DEMO_DISABLED`; local git operations work; one fictional sample proj
 
 ## calendar (`calendar/server`, `calendar/web`)
 
-- ICS / webcal subscription by URL (hostname-based guard only: DNS rebinding or a public name resolving to a private address is not covered) | `calendar/server/src/services/subscription_service.rs`, route `POST /calendars/subscribe` | `calendar/web/src/CalendarSubscribeModal.tsx`, `CalendarImportModal.tsx` | High | `allow_calendar_subscriptions=false` (enforcement point unverified)
-- Weather and geocoding (Open-Meteo) | `calendar/server/src/services/weather_service.rs`, `handlers/weather.rs` | `CalendarSettingsPage.tsx`, `CalendarSidebarBody.tsx` | Medium | no flag
+- ICS / webcal subscription by URL (resolved-address guard, redirects re-checked, connection pinned; refused in demo mode) | `calendar/server/src/services/subscription_service.rs`, route `POST /calendars/subscribe` | `calendar/web/src/CalendarSubscribeModal.tsx`, `CalendarImportModal.tsx` | High | demo mode, or `allow_calendar_subscriptions=false` (enforced in `handlers/calendars.rs` and the sync worker in `main.rs`)
+- Weather and geocoding (Open-Meteo) | `calendar/server/src/services/weather_service.rs`, `handlers/weather.rs` | `CalendarSettingsPage.tsx`, `CalendarSidebarBody.tsx` | Medium | demo mode refuses geocoding (free text); the forecast (coordinates only) stays open
 - CalDAV: inbound server only. Invitation e-mails: published as events to the core.
 
 ## chat (`chat/server`, `chat/web`)
 
-- Link preview (server fetches any http(s) URL, 3 redirects, 512 KB; hostname-based private check) | `chat/server/src/handlers/unfurl.rs` (`GET /unfurl?url=`) | `chat/web/src/LinkPreview.tsx` | High | `allow_link_previews=false` (default true)
-- GIF search and fetch (GIPHY, restricted hosts) | `chat/server/src/handlers/gifs.rs` | `chat/web/src/ExpressionPanel.tsx` | Medium | leave `chat.giphy_api_key` empty (default)
-- Call ICE servers (STUN/TURN with a minted credential) | `chat/server/src/handlers/config.rs`, `config/instance.rs` | `chat/web/src/ActiveCallWindow.tsx` | Medium | leave `ice_*` empty (default)
+- Link preview (server fetches any http(s) URL, 3 redirects, 512 KB; resolved-address check with pinning and per-hop redirect check; no fetch at all in demo mode) | `chat/server/src/handlers/unfurl.rs` (`GET /unfurl?url=`) | `chat/web/src/LinkPreview.tsx` | High | demo mode, or `allow_link_previews=false` (default true)
+- GIF search and fetch (GIPHY, restricted hosts) | `chat/server/src/handlers/gifs.rs` | `chat/web/src/ExpressionPanel.tsx` | Medium | demo mode (403), or leave `chat.giphy_api_key` empty (default)
+- Call ICE servers (STUN/TURN with a minted credential) | `chat/server/src/handlers/config.rs`, `config/instance.rs` | `chat/web/src/ActiveCallWindow.tsx` | Medium | demo mode (none served), or leave `ice_*` empty (default)
+- Conversations are end-to-end encrypted: no sample data can be seeded server side.
 
 ## media (`media/server`, `media/web`)
 
@@ -172,7 +174,7 @@ size (`services/net_guard.rs`).
 
 ## assistant (`assistant/server`, `assistant/web`)
 
-- AI provider endpoints and API keys (OpenAI, Anthropic, Google, Ollama, any base URL; `validate_base_url` accepts loopback and private hosts); prompts and conversations are sent to that third party | `assistant/server/src/services/{openai,anthropic,google,ollama,registry,endpoint}.rs`, `handlers/settings.rs` (admin guard) | `assistant/web/src/admin/AssistantAdminPanel.tsx` | Medium (admin only) | `allow_cloud_providers=false`; do not configure a provider in the demo
+- AI provider endpoints and API keys (OpenAI, Anthropic, Google, Ollama, any base URL; `validate_base_url` accepts loopback and private hosts); prompts and conversations are sent to that third party | `assistant/server/src/services/{openai,anthropic,google,ollama,registry,endpoint}.rs`, `handlers/settings.rs` (admin guard) | `assistant/web/src/admin/AssistantAdminPanel.tsx` | Medium (admin only) | demo mode (`assistant/server/src/demo.rs`: provider settings refused, remote providers never built, local engine URL from deployment config only); also `allow_cloud_providers=false`. No stub provider: without a local engine the assistant does not answer
 - MCP client (calls the core only) | `assistant/server/src/services/mcp_client.rs` | n/a | Low
 
 ## maps (`maps/server`, `maps/web`)
@@ -180,43 +182,46 @@ size (`services/net_guard.rs`).
 - Tile proxy, Nominatim geocoding, OSRM routing, Overpass POIs; URLs are administrator settings with public defaults | `maps/server/src/handlers/{tiles,geocode,routing,overpass}.rs`, `services/*_service.rs` | `maps/web/src/controls/MapsMapView.tsx`, `maps-app/MapsSearchBar.tsx`, `useNavigation.ts` | Medium
 - Direct browser calls to public tile, imagery, weather and encyclopedia hosts (cannot be blocked server side) | `maps/web/src/services/mapsLayers.ts`, `geocoding.ts`, `mapOffline.ts`, `worlds.ts` | map layers | Medium | CSP `connect-src`/`img-src`
 - GeoIP uses a local database (no outbound call).
+- Demo mode: the flag is read and `GET /config` reports `demo`; nothing to refuse (no user-supplied URL); a sample collection of places is seeded per user.
 
 ## p2pnas (`p2pnas/server`, `p2pnas/web`)
 
-- Add a peer by `ip:port` (outbound TCP handshake; admin check not verified in the handler) | `p2pnas/server/crates/server/src/handlers/admin.rs` (`POST /admin/peers`) | `p2pnas/web/src/admin/P2pnasAdminPanel.tsx` | High
-- Manifest restore from user-given peers | `p2pnas/server/crates/server/src/manifest_backup.rs`, `handlers/admin.rs` (`restore`) | admin panel (unverified) | High
-- Shard placement, repair, rebalance to known peers; P2P listener on `p2p.host` (default `0.0.0.0`) | `handlers/files.rs`, `placement.rs`, `repair.rs`, `rebalance.rs`, `p2p.rs` | file upload | Medium | keep the peers table empty; bind to loopback or firewall the port
-- mDNS LAN discovery (default on, trust on first use) and Kademlia DHT (default off) | `discovery/mdns.rs`, `discovery/dht.rs` | none | Low to Medium | `discovery.mdns=false`
+- Add a peer by `ip:port` (outbound TCP handshake; admin only, `require_admin` route layer) | `p2pnas/server/crates/server/src/handlers/admin.rs` (`POST /admin/peers`) | `p2pnas/web/src/admin/P2pnasAdminPanel.tsx` | High
+- Manifest restore from user-given peers | `p2pnas/server/crates/server/src/manifest_backup.rs`, `handlers/admin.rs` (`restore`) | admin panel (`POST /admin/manifest-backup/restore`, admin only) | High
+- Shard placement, repair, rebalance to known peers; P2P listener on `p2p.host` (default `0.0.0.0`) | `handlers/files.rs`, `placement.rs`, `repair.rs`, `rebalance.rs`, `p2p.rs` | file upload | Medium | demo mode (repair, rebalance, manifest backup refused; P2P listener not started); otherwise keep the peers table empty
+- mDNS LAN discovery (default on, trust on first use) and Kademlia DHT (default off) | `discovery/mdns.rs`, `discovery/dht.rs` | none | Low to Medium | demo mode (off), or `discovery.mdns=false`
+- Demo mode (`p2pnas/server/crates/server/src/demo.rs`) refuses `POST /admin/peers`, `/admin/manifest-backup`, `/admin/repair`, `/admin/rebalance`, `/admin/restore`; not compiled on the build machine (nasm missing), pure logic unit-tested only.
 - Country lookup for jurisdiction limits goes through the core.
 
 ## keestore (`keestore/server`, `keestore/web`)
 
-- Password breach check (HaveIBeenPwned range API; only a 5-character hash prefix leaves; endpoint is an administrator setting) | `keestore/server/src/handlers/hibp.rs`, `services/hibp_service.rs` | `keestore/web/src/KeeStorePage.tsx` | Medium | `enable_hibp=false`
+- Password breach check (HaveIBeenPwned range API; only a 5-character hash prefix leaves; endpoint is an administrator setting) | `keestore/server/src/handlers/hibp.rs`, `services/hibp_service.rs` | `keestore/web/src/KeeStorePage.tsx` | Medium | demo mode (`keestore/server/src/demo.rs`, 403), or `enable_hibp=false`. Vault is encrypted: nothing seeded
 
 ## office (`office/server`, `office/web`)
 
-- Monaco editor assets loaded from a public CDN by the browser | `office/web/src/monacoSetup.ts` | script editor | Medium | bundle the editor locally
+- Monaco editor assets loaded from a public CDN by the browser | `office/web/src/monacoSetup.ts` | script editor | Medium | bundle the editor locally (not done)
+- Custom font from a third-party URL | `office/server/src/handlers/fonts.rs` (`POST /fonts`) | `office/web/src/OfficeFontsSettings.tsx` | Medium | refused in demo mode (`office/server/src/services/demo.rs`); the browser still loads Google Fonts stylesheets
 - Script engine: `Http.get/post` are declared but stubbed (return `null`); `fetch` and `XMLHttpRequest` are blocked in the sandbox | `office/server/src/script/` | n/a | Low
 - Webhook triggers are inbound only (`script/handlers/triggers.rs`).
 
 ## stt (`stt/server`)
 
-- Whisper model download from a fixed host (administrator route `POST /admin/models/download`; the caller only picks a catalogue entry) | `stt/server/src/main.rs`, `stt/server/src/catalog.rs` | `core/web/src/admin/views/SpeechToTextPanel.ts` (admin) | Medium | pre-install models; restrict admin
+- Whisper model download from a fixed host (administrator route `POST /admin/models/download`; the caller only picks a catalogue entry) | `stt/server/src/main.rs`, `stt/server/src/catalog.rs` | `core/web/src/admin/views/SpeechToTextPanel.ts` (admin) | Medium | demo mode (403); otherwise pre-install models, restrict admin. Admin panel lives in `core/web` and does not yet read `demo` from `GET /status` (not compiled here: libclang missing)
 
 ## No external connection found
 
-- app: HTTP calls only to the core (`app/server/src/main.rs`, `config/instance.rs`).
-- notes: core only (`notes/server/src/{config/instance,events/mod,services/usage}.rs`, reminder worker).
-- paintsharp: core and the files client only.
-- photos: core only (`photos/server/src/{config/instance,events/mod,services/usage}.rs`); no reverse geocoding, map tiles or URL import.
-- contacts: CardDAV is inbound only; import and export are file uploads and downloads.
-- forum: core only; RSS/Atom feeds are served, never fetched; no link preview.
-- tasks: CalDAV and ICS are inbound only (`tasks/server/src/handlers/caldav/mod.rs`, `import_export.rs`); no webhooks or OAuth.
-- wiki: core and the files module only; no URL import or embeds fetched server side.
+- app: HTTP calls only to the core (`app/server/src/main.rs`, `config/instance.rs`). The editor can embed YouTube, Vimeo and maps iframes and the runtime fetches user URLs in the browser (`web/src/elements/widgets.tsx`, `runtime/pdf.ts`); not filtered in demo.
+- notes: core only (`notes/server/src/{config/instance,events/mod,services/usage}.rs`, reminder worker). Demo: a sample notebook is seeded.
+- paintsharp: core and the files client only; uploads only, no URL import; no demo seed.
+- photos: core only (`photos/server/src/{config/instance,events/mod,services/usage}.rs`); no reverse geocoding, map tiles or URL import. Demo: a generated sample album is seeded.
+- contacts: CardDAV is inbound only; import and export are file uploads and downloads. Demo: fictional contacts on example.com/example.org are seeded.
+- forum: core only; RSS/Atom feeds are served, never fetched; no link preview. Demo: sample topics seeded.
+- tasks: CalDAV and ICS are inbound only (`tasks/server/src/handlers/caldav/mod.rs`, `import_export.rs`); no webhooks or OAuth. Demo: sample tasks seeded.
+- wiki: core and the files module only; no URL import or embeds fetched server side. Demo: a sample wiki is seeded.
 
 ## Cross-cutting notes
 
-- Several URL guards (`calendar`, `chat`, `code`, `drive`, `media/tv`) check the host
+- Several URL guards (`code`, `media/tv`; calendar, chat and drive now check the resolved address, re-check redirects and pin the connection) check the host
   **name** or a literal IP, not the resolved address, so DNS rebinding or a public name
   pointing at a private address bypasses them. The egress firewall closes that hole for
   the demo; `flow/server/src/runtime/net_guard.rs` and
