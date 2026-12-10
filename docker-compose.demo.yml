@@ -38,3 +38,7 @@ services:
       # Garde-fous anti-abus pour une démo publique (req/min par IP, concurrence).
       KV_SERVER_RATE_LIMIT_PER_MIN: "300"
       KV_SERVER_MAX_CONCURRENT: "256"
+      # DEMO MODE: the core refuses every external connection (OAuth/LDAP, mail relay,
+      # remote databases, marketplace...), shows the "Demo" banner and hands
+      # KUBUNO_DEMO_MODE=1 to every module (fictional mail, nothing is really sent).
+      KV__SERVER__DEMO_MODE: "true"

@@ -13,6 +13,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/kubuno/docker/main/install-demo.sh | sudo bash
 #   ... | sudo bash -s -- --port 8090 --cap-mb 1024 --quota-mb 100 --ttl-hours 24
+#   ... | sudo bash -s -- --egress-firewall   # pare-feu de sortie ufw (cf. DEMO.md, section 6)
 #
 # Désinstaller complètement (conteneurs + volumes + images + cap disque + user) :
 #   curl -fsSL .../install-demo.sh | sudo bash -s -- --uninstall
@@ -22,11 +23,11 @@ set -euo pipefail
 DEMO_USER="kubuno-demo"
 INSTALL_DIR=""                 # défaut: /home/<user>/kubuno
 KUBUNO_PORT=8090
-# Cette instance est une VITRINE PUBLIQUE : son mot de passe est volontairement
-# connu, et c'est pourquoi il est DÉCLARÉ ici plutôt qu'hérité. Le produit, lui,
-# n'a plus aucun mot de passe par défaut : ailleurs il est choisi dans l'assistant
-# d'installation, ou engendré au hasard.
-DEMO_ADMIN_PASSWORD="kubuno"
+# Le mot de passe admin est tiré AU HASARD à la première installation : il n'est
+# jamais public. Il vit dans .env (mode 600, lu par le conteneur au 1er démarrage)
+# et dans <dossier>/.admin-password (mode 600, lu UNIQUEMENT par demo-cleanup.sh).
+# Pour le retrouver : sudo cat <dossier>/.admin-password
+EGRESS_FIREWALL=0              # 1 = pare-feu de sortie ufw de l'utilisateur de démo
 KUBUNO_TAG="latest"           # toujours la dernière image publiée (épinglable via --tag)
 CAP_MB=1024                    # plafond disque total (volumes)
 QUOTA_MB=100                   # quota par compte
@@ -45,6 +46,7 @@ while [ $# -gt 0 ]; do
     --quota-mb) QUOTA_MB="$2"; shift 2;;
     --ttl-hours) TTL_HOURS="$2"; shift 2;;
     --no-auto-update) AUTO_UPDATE=0; shift;;
+    --egress-firewall) EGRESS_FIREWALL=1; shift;;
     --uninstall) UNINSTALL=1; shift;;
     -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
     *) echo "Option inconnue: $1" >&2; exit 1;;
@@ -54,6 +56,77 @@ done
 log() { printf '\033[1;35m▸ %s\033[0m\n' "$*"; }
 err() { printf '\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || err "Lance ce script en root (config user/loopback/montage)."
+
+# ── Pare-feu de SORTIE de l'utilisateur de démo (ufw) ────────────────────────
+# Les connexions sortantes du Docker rootless (conteneurs compris, via slirp4netns)
+# portent l'UID de l'utilisateur de démo : on les filtre dans la chaîne OUTPUT avec
+# `-m owner --uid-owner`, via un bloc balisé de /etc/ufw/before.rules (IPv4) et
+# before6.rules (IPv6). Politique, dans l'ordre :
+#   1. autorise la boucle locale utile : DNS (127.0.0.53/127.0.0.1:53) et le port
+#      de l'app (127.0.0.1:<port>, utilisé par le cron de purge) ;
+#   2. rejette tout autre trafic sur lo (modules, base, secrets internes) ;
+#   3. rejette les plages privées / VPN / lien-local et les adresses de l'hôte
+#      lui-même (le visiteur ne doit pas atteindre le LAN ni les services de l'hôte) ;
+#   4. n'autorise que TCP 80/443 vers le reste ; tout le reste est rejeté.
+# Le contenu de ce bloc est généré ICI (root), jamais lu depuis un fichier que
+# l'utilisateur de démo pourrait modifier.
+EGRESS_BEGIN="# BEGIN kubuno-demo-egress"
+EGRESS_END="# END kubuno-demo-egress"
+
+egress_remove() {
+  for f in /etc/ufw/before.rules /etc/ufw/before6.rules; do
+    [ -f "$f" ] || continue
+    sed -i "/^${EGRESS_BEGIN}\$/,/^${EGRESS_END}\$/d" "$f"
+  done
+}
+
+egress_apply() {
+  command -v ufw >/dev/null 2>&1 || err "ufw absent : installe-le (apt-get install ufw) ou applique l'équivalent iptables (cf. DEMO.md §6)."
+  local uid; uid="$(id -u "$DEMO_USER")"
+  local priv4="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 192.0.0.0/24 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4"
+  local priv6="fc00::/7 fe80::/10 ff00::/8"
+  local own4 own6
+  own4="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+\.' | sort -u || true)"
+  own6="$(ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | sort -u || true)"
+
+  egress_remove
+  local r4 r6 i=1
+  # -I <pos> : les règles doivent précéder le « -o lo -j ACCEPT » par défaut d'ufw.
+  ins4() { r4+="-I ufw-before-output $i -m owner --uid-owner $uid $*"$'\n'; i=$((i+1)); }
+  ins4 -o lo -p udp -d 127.0.0.53 --dport 53 -j ACCEPT
+  ins4 -o lo -p tcp -d 127.0.0.53 --dport 53 -j ACCEPT
+  ins4 -o lo -p udp -d 127.0.0.1  --dport 53 -j ACCEPT
+  ins4 -o lo -p tcp -d 127.0.0.1  --dport 53 -j ACCEPT
+  ins4 -o lo -p tcp -d 127.0.0.1  --dport "$KUBUNO_PORT" -j ACCEPT
+  ins4 -o lo -j REJECT
+  for n in $own4; do ins4 -d "$n" -j REJECT; done
+  for n in $priv4; do ins4 -d "$n" -j REJECT; done
+  ins4 -p tcp -m multiport --dports 80,443 -j ACCEPT
+  ins4 -j REJECT
+
+  i=1
+  ins6() { r6+="-I ufw6-before-output $i -m owner --uid-owner $uid $*"$'\n'; i=$((i+1)); }
+  ins6 -o lo -p udp -d ::1 --dport 53 -j ACCEPT
+  ins6 -o lo -p tcp -d ::1 --dport 53 -j ACCEPT
+  ins6 -o lo -j REJECT
+  for n in $own6; do ins6 -d "$n" -j REJECT; done
+  for n in $priv6; do ins6 -d "$n" -j REJECT; done
+  ins6 -p tcp -m multiport --dports 80,443 -j ACCEPT
+  ins6 -j REJECT
+
+  # Insère le bloc juste avant le COMMIT de la table filter.
+  for pair in "/etc/ufw/before.rules:$r4" "/etc/ufw/before6.rules:$r6"; do
+    local f="${pair%%:*}" body="${pair#*:}"
+    [ -f "$f" ] || continue
+    local tmp; tmp="$(mktemp)"
+    awk -v b="$EGRESS_BEGIN" -v e="$EGRESS_END" -v body="$body" '
+      /^COMMIT/ && !done { print b; printf "%s", body; print e; done=1 }
+      { print }' "$f" > "$tmp"
+    cat "$tmp" > "$f"; rm -f "$tmp"
+  done
+  ufw reload >/dev/null 2>&1 || ufw --force enable >/dev/null 2>&1 || err "ufw reload a échoué : vérifie /etc/ufw/before.rules."
+  log "Pare-feu de sortie appliqué à ${DEMO_USER} (uid ${uid}) : lo restreint, plages privées et IP de l'hôte rejetées, sortie TCP 80/443 seulement."
+}
 
 QUOTA_BYTES=$(( QUOTA_MB * 1024 * 1024 ))
 USER_HOME="/home/${DEMO_USER}"
@@ -77,6 +150,8 @@ if [ "$UNINSTALL" = 1 ]; then
     loginctl disable-linger "$DEMO_USER" 2>/dev/null || true
     deluser --remove-home "$DEMO_USER" >/dev/null 2>&1 || userdel -r "$DEMO_USER" 2>/dev/null || true
   fi
+  egress_remove
+  command -v ufw >/dev/null 2>&1 && ufw reload >/dev/null 2>&1 || true
   sed -i "\|${DATA_IMG}|d" /etc/fstab 2>/dev/null || true
   rm -f "$DATA_IMG"
   log "Désinstallé : conteneurs, volumes, images, cap disque, crons et utilisateur ${DEMO_USER} supprimés."
@@ -162,11 +237,16 @@ if ! as_user "test -f '$INSTALL_DIR/.env'"; then
     echo KUBUNO_INTERNAL_SECRET=\$(openssl rand -hex 32); \
     echo KUBUNO_TAG=$KUBUNO_TAG; \
     echo KUBUNO_PORT=$KUBUNO_PORT; \
-    echo KUBUNO_ADMIN_PASSWORD=$DEMO_ADMIN_PASSWORD; \
+    echo KUBUNO_ADMIN_PASSWORD=\$(openssl rand -hex 16); \
   } > '$INSTALL_DIR/.env'"
 else
   log ".env existant conservé (mise à jour du tag → $KUBUNO_TAG)"
   as_user "sed -i 's|^KUBUNO_TAG=.*|KUBUNO_TAG=$KUBUNO_TAG|' '$INSTALL_DIR/.env'"
+fi
+# Copie du mot de passe admin pour le seul cron de purge (mode 600, jamais affichée).
+as_user "umask 177; grep '^KUBUNO_ADMIN_PASSWORD=' '$INSTALL_DIR/.env' | cut -d= -f2- > '$INSTALL_DIR/.admin-password'"
+if [ "$(as_user "cat '$INSTALL_DIR/.admin-password'")" = "kubuno" ]; then
+  log "⚠ Ce .env contient l'ancien mot de passe admin PUBLIC (kubuno). Change-le dans la console admin (le compte existe déjà en base), puis mets le nouveau dans $INSTALL_DIR/.admin-password (mode 600)."
 fi
 
 # ── 6. Wrapper compose (self-contained : env rootless + tous les -f) ──────────
@@ -194,17 +274,26 @@ as_user "'$INSTALL_DIR/compose.sh' exec -T db psql -U kubuno -d kubuno -v ON_ERR
   || log "⚠ quota non appliqué (la base n'était peut-être pas prête) - relance le script."
 
 # ── 9. Crons : purge TTL + auto-update ───────────────────────────────────────
-CRON_CLEAN="17 * * * * TTL_HOURS=$TTL_HOURS KUBUNO_BASE=http://127.0.0.1:$KUBUNO_PORT bash $INSTALL_DIR/demo-cleanup.sh >> \$HOME/demo-cleanup.log 2>&1"
+CRON_CLEAN="17 * * * * TTL_HOURS=$TTL_HOURS KUBUNO_BASE=http://127.0.0.1:$KUBUNO_PORT KUBUNO_ADMIN_PASSWORD_FILE=$INSTALL_DIR/.admin-password bash $INSTALL_DIR/demo-cleanup.sh >> \$HOME/demo-cleanup.log 2>&1"
 CRON_UPDATE="30 4 * * * $INSTALL_DIR/compose.sh pull -q && $INSTALL_DIR/compose.sh up -d --remove-orphans >> \$HOME/demo-update.log 2>&1"
 log "Installation des tâches cron (purge ${TTL_HOURS}h$([ "$AUTO_UPDATE" = 1 ] && echo ' + auto-update quotidien'))"
 as_user "( crontab -l 2>/dev/null | grep -v 'demo-cleanup.sh' | grep -v 'compose.sh pull'; \
            echo \"$CRON_CLEAN\"; [ $AUTO_UPDATE = 1 ] && echo \"$CRON_UPDATE\" ) | crontab -"
 
+# ── 9b. Pare-feu de sortie (fortement recommandé avant d'ouvrir la démo) ─────
+if [ "$EGRESS_FIREWALL" = 1 ]; then egress_apply; fi
+
 # ── 10. Résumé ───────────────────────────────────────────────────────────────
 echo
 log "Démo Kubuno installée 🎉"
 echo "  Accès interne : http://127.0.0.1:${KUBUNO_PORT}   → expose-le via ton nginx (proxy_pass + TLS, cf. DEMO.md)"
-echo "  Admin         : admin / $DEMO_ADMIN_PASSWORD  (identifiant public de la démo)"
+echo "  Admin         : admin / mot de passe aléatoire dans ${INSTALL_DIR}/.admin-password (mode 600, jamais public)"
+if [ "$EGRESS_FIREWALL" = 1 ]; then
+  echo "  Pare-feu sortie: actif pour ${DEMO_USER} (ufw before.rules, bloc 'kubuno-demo-egress')"
+else
+  echo "  Pare-feu sortie: NON appliqué - relance avec --egress-firewall (cf. DEMO.md §6) avant d'ouvrir la démo au public"
+fi
+echo "  Mode démo     : KV__SERVER__DEMO_MODE=true (aucune connexion externe réelle, courrier fictif)"
 echo "  Utilisateur   : ${DEMO_USER} (Docker rootless)   Dossier : ${INSTALL_DIR}"
 echo "  Cap disque    : ${CAP_MB} Mo total · ${QUOTA_MB} Mo/compte · comptes supprimés après ${TTL_HOURS}h"
 echo "  Gérer         : sudo -iu ${DEMO_USER}  puis  ${INSTALL_DIR}/compose.sh ps|logs|down"

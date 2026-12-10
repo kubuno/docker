@@ -12,7 +12,14 @@ set -euo pipefail
 BASE="${KUBUNO_BASE:-http://127.0.0.1:8090}"
 TTL_HOURS="${TTL_HOURS:-24}"
 ADMIN_LOGIN="${KUBUNO_ADMIN_USER:-admin}"
-ADMIN_PASS="${KUBUNO_ADMIN_PASSWORD:-kubuno}"
+# The admin password is random and never public. It is read from a mode-600 file
+# (KUBUNO_ADMIN_PASSWORD_FILE, written by install-demo.sh) or the environment.
+if [ -n "${KUBUNO_ADMIN_PASSWORD_FILE:-}" ]; then
+  [ -r "$KUBUNO_ADMIN_PASSWORD_FILE" ] || { echo "admin password file unreadable : $KUBUNO_ADMIN_PASSWORD_FILE" >&2; exit 1; }
+  ADMIN_PASS="$(cat "$KUBUNO_ADMIN_PASSWORD_FILE")"
+else
+  ADMIN_PASS="${KUBUNO_ADMIN_PASSWORD:?set KUBUNO_ADMIN_PASSWORD_FILE or KUBUNO_ADMIN_PASSWORD}"
+fi
 
 tok=$(curl -fsS -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
         -d "{\"login\":\"${ADMIN_LOGIN}\",\"password\":\"${ADMIN_PASS}\"}" \

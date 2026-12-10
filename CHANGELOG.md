@@ -7,8 +7,13 @@ and this repository follows [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Demo mode and egress firewall for the public demo.** `docker-compose.demo.yml` sets `KV__SERVER__DEMO_MODE=true`, which makes the core refuse every external connection and hands `KUBUNO_DEMO_MODE=1` to each module (see `DEMO.md`). `install-demo.sh --egress-firewall` adds a per-user ufw egress block for the demo user (loopback restricted to DNS and the app port, private and VPN ranges and the host's own addresses rejected, only TCP 80/443 allowed out), and `DEMO-EXTERNAL-INVENTORY.md` lists, per module, every feature that reaches an external service.
+
 ### Changed
 
+- **The demo administrator password is random.** `install-demo.sh` no longer sets the public password `kubuno`: it draws a random password, keeps it in `.env` and in a mode 600 file read only by `demo-cleanup.sh` (`KUBUNO_ADMIN_PASSWORD_FILE`), and never prints it. `demo-cleanup.sh` no longer falls back to a default password.
 - **The image builds components in either repository layout.** A component organised by platform (its server in
   `server/`, its web frontend in `web/`, as drive is since October 2026) is built from those folders; the others
   keep building from their root and `frontend/`. The installed layout in the image does not change.
