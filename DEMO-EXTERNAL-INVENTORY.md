@@ -31,14 +31,14 @@ spawning, OAuth, SMTP/IMAP, webhooks, then reading the handlers). Items marked
 |---|---|---|
 | core | remote storage mounts, OAuth/LDAP providers, mail relay, marketplace | demo mode (done) |
 | mail | IMAP/SMTP accounts, OAuth, send-as, forwarding, own SMTP/IMAP/POP3, outbound queue | demo mode (done) |
-| flow | HTTP request node, 100+ SaaS nodes, AI nodes, DB/IMAP/SSE nodes, credentials test (raw TCP) | egress allow-list only |
+| flow | HTTP request node, 100+ SaaS nodes, AI nodes, DB/IMAP/SSE nodes, credentials test (raw TCP) | demo mode (done) |
 | drive | import from URL, remote storage connections (WebDAV, SFTP, FTP, SMB, NFS, cloud drives) | `import_url_enabled=false`; mounts: none |
-| forms | webhook on every public submission, no URL validation | none |
-| code | git clone of any https host, extension install from a registry | `allow_git_clone=false` |
+| forms | webhook on every public submission, no URL validation | demo mode (done) |
+| code | git clone of any https host, extension install from a registry | demo mode (done) |
 | calendar | ICS/webcal subscription by URL, weather (Open-Meteo) | `allow_calendar_subscriptions=false` |
 | chat | link preview (server-side fetch), GIF search, STUN/TURN | `allow_link_previews=false`, empty `chat.giphy_api_key`, empty `ice_*` |
-| media | web radio and IPTV stream proxies (user URL), metadata and lyrics scrapers | none |
-| books | cover download from a client-supplied URL, online metadata | none |
+| media | web radio and IPTV stream proxies (user URL), metadata and lyrics scrapers | demo mode (done) |
+| books | cover download from a client-supplied URL, online metadata | demo mode (done) |
 | assistant | AI provider key and base URL (admin) | `allow_cloud_providers=false` |
 | p2pnas | outbound peer handshake and manifest restore to user-given addresses, mDNS | `discovery.mdns=false`, keep peers empty |
 | maps | tile, geocoding, routing, POI proxies (fixed hosts) plus direct browser calls | override URLs, CSP |
@@ -87,19 +87,25 @@ are not started; fictional local mailbox per user; sends stay inside the demo.
 
 ## flow (`flow/server`, `flow/web`)
 
-No demo switch. Every item uses the user's own host, URL or credentials; the generic
-guard `flow/server/src/runtime/net_guard.rs` and the administrator's egress lists
-(`runtime/egress.rs`) block internal addresses but any public host is reachable.
+Covered by demo mode (`flow/server/src/services/demo.rs`): in demo the node types below are not
+registered (`NodeRegistry::retain_internal`), so they are absent from the catalogue and fail as
+"unknown node" if a definition smuggles one in; saving, importing or duplicating a workflow that
+uses one answers 403 `DEMO_DISABLED`; credentials cannot be created, edited or tested; the
+IMAP/POP3 and SSE listeners are not started; two fictional sample workflows (internal nodes only)
+are created per user. Logic, code, sub-workflow, cron, webhook-in and `kubuno.*` nodes keep working.
+Outside the demo, the generic guard `flow/server/src/runtime/net_guard.rs` (resolves the host, covers
+the reserved, NAT64 and 6to4 ranges) and the administrator's egress lists (`runtime/egress.rs`)
+block internal addresses but any public host is reachable.
 
-- HTTP Request node | `flow/server/src/nodes/external/mod.rs` | `flow/web/src/NodePicker.tsx`, `NodeConfigPanel.tsx` | High
-- AI nodes (agent, OpenAI, Anthropic, Gemini, Mistral, OpenAI-compatible with a custom `base_url`, HTTP tool) | `flow/server/src/nodes/ai/provider.rs` | same | High (unverified whether every `ai/*` call goes through the egress check)
-- About 100 SaaS integration nodes (messaging, SMS, e-mail, payments, source hosting, cloud drives...) | `flow/server/src/nodes/integrations/mod.rs` | same | High (real SMS or mail can be sent with the user's credential)
-- Database nodes (SQL, document, key-value stores) with a user host | `flow/server/src/nodes/db/` | same | High
-- IMAP/POP3 e-mail trigger and SSE trigger | `flow/server/src/triggers/email.rs`, `triggers/sse.rs`, `runtime/email_trigger.rs`, `runtime/sse_trigger.rs` | same | High
-- `kubuno.mail.send` node (real mail through the mail module to any address) | `flow/server/src/nodes/kubuno/mod.rs` | same | Medium (harmless once mail is in demo mode)
-- Credentials manager and `/credentials/test` (opens a raw TCP connection to the given host) | `flow/server/src/handlers/credentials.rs`, `services/credentials.rs` | `flow/web/src/CredentialsManager.tsx` | High
-- Inbound public webhooks | `flow/server/src/handlers/webhooks.rs` | flow editor | Medium (inbound; `allow_public_webhooks=false`)
-- Suggested demo setting: empty egress allow-list and `allow_public_webhooks=false`; for a hard cut, unregister the `external.*`, `ai.*`, `db.*`, `svc.*` and e-mail/SSE trigger node types.
+- HTTP Request node | `flow/server/src/nodes/external/mod.rs` | `flow/web/src/NodePicker.tsx`, `NodeConfigPanel.tsx` | High | blocked in demo
+- AI nodes (`ai.*`: agent, OpenAI, Anthropic, Gemini, Mistral, OpenAI-compatible with a custom `base_url`, HTTP tool) and `external.ai` | `flow/server/src/nodes/ai/provider.rs`, `nodes/external/mod.rs` | same | High | blocked in demo (egress check per call not traced; moot in demo)
+- About 100 SaaS integration nodes (`svc.*`: messaging, SMS, e-mail, payments, source hosting, cloud drives...) | `flow/server/src/nodes/integrations/mod.rs` | same | High (real SMS or mail can be sent with the user's credential) | blocked in demo
+- Database nodes (`db.*`: SQL, document, key-value stores) with a user host | `flow/server/src/nodes/db/` | same | High | blocked in demo
+- IMAP/POP3 e-mail trigger (`trigger.email`) and SSE trigger (`trigger.sse`) | `flow/server/src/triggers/email.rs`, `triggers/sse.rs`, `runtime/email_trigger.rs`, `runtime/sse_trigger.rs` (node metadata in `nodes/triggers/email.rs`, `sse.rs`) | same | High | blocked in demo (listeners not started)
+- `kubuno.mail.send` node (real mail through the mail module to any address) | `flow/server/src/nodes/kubuno/mod.rs` | same | Medium (harmless once mail is in demo mode) | kept in demo
+- Credentials manager and `/credentials/test` (opens a raw TCP connection to the given host) | `flow/server/src/handlers/credentials.rs`, `services/credentials.rs` | `flow/web/src/CredentialsManager.tsx` | High | blocked in demo (create, update, test)
+- Inbound public webhooks | `flow/server/src/handlers/webhooks.rs` | flow editor | Medium (inbound; `allow_public_webhooks=false`) | kept in demo
+- Outside the demo: set an empty egress allow-list and `allow_public_webhooks=false`.
 
 ## drive (`drive/server`, `drive/web`)
 
@@ -109,14 +115,20 @@ guard `flow/server/src/runtime/net_guard.rs` and the administrator's egress list
 
 ## forms (`forms/server`, `forms/web`)
 
-- Webhook called on every public response: any URL, no scheme or host validation, fired by anonymous respondents, redirects followed | `forms/server/src/handlers/public.rs` (around the submit handler), `services/webhook.rs` | `forms/web/src/FormSettingsTab.tsx` ("callback URL") | High | no flag
-- No e-mail or SMS sending found.
+Covered by demo mode (`forms/server/src/services/demo.rs`): the callback URL cannot be saved (403
+`DEMO_DISABLED`), is never fired, and one fictional sample form with fake responses is created per user.
+
+- Webhook called on every public response: any URL, fired by anonymous respondents | `forms/server/src/handlers/public.rs` (submit handler), `services/webhook.rs` (the inline call in `public.rs` was the live one; `services/webhook.rs` was unused until the guard was added) | `forms/web/src/FormSettingsTab.tsx` ("callback URL") | High | blocked in demo; outside the demo the target is now resolved, refused when internal, pinned and redirects are not followed (`services/net_guard.rs`)
+- No e-mail or SMS sending found (`sendConfirmationEmail` is a stored setting that no server code reads).
 
 ## code (`code/server`, `code/web`)
 
-- Git clone of a user-supplied https URL on project creation (host checked by name only; an administrator allow-list can narrow it) | `code/server/src/handlers/projects.rs` (`validate_git_remote`) | `code/web/src/CodeApp.tsx` | High | `allow_git_clone=false`
-- Extension marketplace (Open VSX by default; installs third-party `.vsix` code) | `code/server/src/services/extensions.rs`, `handlers/extensions.rs` | `CodeApp.tsx` | Medium | no flag; set `extension_registry_url` to an internal or empty value
-- No git push, fetch or pull (local operations only).
+Covered by demo mode (`code/server/src/services/demo.rs`): git clone and the extension marketplace
+answer 403 `DEMO_DISABLED`; local git operations work; one fictional sample project is created per user.
+
+- Git clone of a user-supplied https URL on project creation (libgit2 `Repository::clone`, so redirects are followed by the library; an administrator allow-list can narrow it) | `code/server/src/handlers/projects.rs` (`validate_git_remote`) | `code/web/src/CodeApp.tsx` | High | blocked in demo; outside the demo the host is now also resolved and refused when any address is internal (the library resolves again by itself, so the check narrows the window but cannot pin it); `allow_git_clone=false` still works
+- Extension marketplace (Open VSX by default; installs third-party `.vsix` code) | `code/server/src/services/extensions.rs`, `handlers/extensions.rs` | `code/web/src/ExtensionsPanel.tsx` | Medium | blocked in demo (search and install); listing, toggling and removing stay available
+- No git push, fetch or pull (confirmed: `services/git.rs` only has init, status, diff and commit).
 
 ## calendar (`calendar/server`, `calendar/web`)
 
@@ -132,20 +144,31 @@ guard `flow/server/src/runtime/net_guard.rs` and the administrator's egress list
 
 ## media (`media/server`, `media/web`)
 
-No demo switch and no SSRF guard on the radio path.
+Covered by demo mode (`media/server/src/services/demo.rs`): the routes below answer 403 `DEMO_DISABLED`,
+the metadata worker is not started, the built-in radio and TV catalogues are not seeded, and the
+lyrics, Deezer and metadata services return nothing. No sample content is seeded (media is file based).
+Outside the demo, the radio and IPTV proxies now resolve the host on every hop and pin the connection
+(`services/net_guard.rs`; the earlier radio path had no guard at all and the IPTV guard was name based).
 
-- Web radio: users add stations by URL and the server proxies the stream | `media/server/src/handlers/radio.rs` (`POST /radio/stations`, `GET /radio/stations/:id/stream`) | `media/web/src/pages/RadioPage.tsx` | High
-- IPTV channels by URL with an HLS proxy (partial guard, no DNS resolution, IPv6 ranges not covered) | `media/server/src/handlers/tv.rs` (`POST /tv/channels`, stream route) | `media/web/src/pages/TVPage.tsx` | High
-- Radio and IPTV discovery (radio-browser, iptv-org) and a built-in catalogue of about 100 stream URLs | `radio.rs`, `services/tv_catalog.rs`, `services/radio_catalog.rs` | same pages | Medium
-- Movie, show and music metadata (TMDB, OMDb, TVmaze, Wikidata, MusicBrainz, Cover Art Archive, Deezer, TheAudioDB) incl. a scrape of a public site, run by background workers and the identify/refresh routes | `media/server/src/services/` (`tmdb.rs`, `omdb.rs`, `tvmaze.rs`, `musicbrainz.rs`, `covers.rs`...), `handlers/identify.rs`, `workers/metadata.rs` | `media/web/src/IdentifyDialog.tsx` | Medium
-- Lyrics (LRCLIB, lyrics.ovh, ChartLyrics) | `media/server/src/services/lyrics.rs` | `media/web/src/components/listen/player/MusicPlayer.tsx` | Medium
-- Trailer search (scrapes a video site) and an embedded player iframe | `media/server/src/handlers/movies.rs` | `media/web/src/TrailerPlayer.tsx` | Medium
+- Web radio: users add stations by URL and the server proxies the stream | `media/server/src/handlers/radio.rs` (`POST /radio/stations`, `GET /radio/stations/:id/stream`) | `media/web/src/pages/RadioPage.tsx` | High | blocked in demo
+- IPTV channels by URL with an HLS proxy, including the open `GET /tv/proxy?u=` (previously followed redirects without re-checking them) | `media/server/src/handlers/tv.rs` (`POST /tv/channels`, stream and proxy routes) | `media/web/src/pages/TVPage.tsx` | High | blocked in demo
+- Radio and IPTV discovery (radio-browser, iptv-org) and a built-in catalogue of about 100 stream URLs | `radio.rs`, `services/tv_catalog.rs`, `services/radio_catalog.rs` | same pages | Medium | blocked in demo (not seeded, discovery refused)
+- Movie, show and music metadata (TMDB, OMDb, TVmaze, Wikidata, MusicBrainz, Cover Art Archive, Deezer, TheAudioDB) incl. a scrape of a public site, run by background workers and the identify/refresh routes (`/movies|shows|artists|albums/:id/identify|refresh-meta`, `/admin/enrich`); Deezer is also called from the artist and album cover handlers | `media/server/src/services/` (`tmdb.rs`, `omdb.rs`, `tvmaze.rs`, `musicbrainz.rs`, `covers.rs`, `deezer.rs`...), `handlers/identify.rs`, `handlers/albums.rs`, `handlers/artists.rs`, `workers/metadata.rs` | `media/web/src/IdentifyDialog.tsx` | Medium | blocked in demo
+- Lyrics (LRCLIB, lyrics.ovh, ChartLyrics), from `GET /tracks/:id/lyrics` when the file has none | `media/server/src/services/lyrics.rs` | `media/web/src/components/listen/player/MusicPlayer.tsx` | Medium | off in demo (embedded lyrics still served)
+- Trailer search (scrapes a video site) and an embedded player iframe | `media/server/src/handlers/movies.rs` | `media/web/src/TrailerPlayer.tsx` | Medium | search blocked in demo, trailer button disabled
+- `POST /movies/:id/set-poster` stores a client-supplied URL that the browser loads (no server fetch) | `media/server/src/handlers/movies.rs` | n/a | Low | left as is
 
 ## books (`books/server`, `books/web`)
 
-- Cover download from a client-supplied `cover_url` (plain GET, no host check) | `books/server/src/handlers/content.rs`, `services/providers.rs` (`POST /books/:id/apply-metadata`, `POST /series/:id/apply-metadata`) | `books/web/src/components/OnlineMetadataDialog.tsx`, `SeriesOnlineDialog.tsx` | High | no flag
-- Online metadata search and automatic refresh (Open Library, Google Books, Wikipedia) | `providers.rs`, `services/scan.rs`, `workers/scheduler.rs` | same dialogs | Medium | no flag
+Covered by demo mode (`books/server/src/services/demo.rs`): the routes below answer 403 `DEMO_DISABLED` and
+the services return nothing. No sample content is seeded (a book needs a library and files).
+Outside the demo, cover downloads now resolve the host, re-check every redirect, pin the connection and cap the
+size (`services/net_guard.rs`).
+
+- Cover download from a client-supplied `cover_url` (plain GET, no host check, redirects followed, unbounded body) | `books/server/src/handlers/content.rs`, `services/providers.rs` (`POST /books/:id/apply-metadata`, `POST /series/:id/apply-metadata`) | `books/web/src/components/OnlineMetadataDialog.tsx`, `SeriesOnlineDialog.tsx` | High | blocked in demo
+- Online metadata search and automatic refresh (Open Library, Google Books, Wikipedia: `GET /metadata/search`, `/metadata/series-search`, `POST /series/:id/refresh-metadata`, `/libraries/:id/refresh-series-metadata`, and the series enrichment run after every scan) | `providers.rs`, `services/scan.rs`, `workers/scheduler.rs` | same dialogs | Medium | blocked in demo
 - Reads remote storage mounts through the core | `services/scan.rs` | n/a | Medium (core mounts are blocked in demo mode)
+- No URL import of books exists (confirmed).
 
 ## assistant (`assistant/server`, `assistant/web`)
 
