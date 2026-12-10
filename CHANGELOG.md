@@ -21,6 +21,8 @@ and this repository follows [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The image builds again.** The build context dropped every `dist/` folder, including the two the core commits and runs during its web build (`views-compiler`, `views-migrate`), so the core frontend failed with `Cannot find module .../dist/tsc.js`. Those two are now kept.
+- **The image pins the core at its release tag.** The version manifest could pin the core to a crate tag such as `vectors-v0.1.0` instead of `v0.1.16`; only `v<x.y.z>` tags are now considered.
 - **Identical files on every OS.** The repository now pins line endings to LF
   (`.gitattributes`), so a checkout on Windows no longer turns scripts,
   manifests or sources into CRLF, and what is built or packaged from it is the

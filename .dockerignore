@@ -6,6 +6,9 @@
 **/node_modules
 **/dist
 **/dist-modules
+# Committed build tools: the core's web build runs them straight from dist/.
+!core/web/packages/views-compiler/dist
+!core/web/packages/views-migrate/dist
 **/.git
 **/*.deb
 **/.build_number
