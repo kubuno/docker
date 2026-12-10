@@ -7,6 +7,9 @@
 # tout compte de rôle ≠ 'user'. Idéal en cron horaire.
 #
 #   TTL_HOURS=24 KUBUNO_BASE=http://127.0.0.1:8090 bash demo-cleanup.sh
+#
+# KEEP_EMAIL_SUFFIX=@demo.example keeps every account whose email ends with it
+# (the shared demo accounts), whatever its age.
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 BASE="${KUBUNO_BASE:-http://127.0.0.1:8090}"
@@ -28,7 +31,7 @@ tok=$(curl -fsS -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/
 # IDs des comptes 'user' trop vieux. Script via `python3 -c` pour que stdin
 # reste le flux de curl (un heredoc volerait stdin).
 ids=$(curl -fsS "$BASE/api/v1/admin/users" -H "Authorization: Bearer $tok" \
-      | TTL_HOURS="$TTL_HOURS" python3 -c '
+      | TTL_HOURS="$TTL_HOURS" KEEP_EMAIL_SUFFIX="${KEEP_EMAIL_SUFFIX:-}" python3 -c '
 import sys, json, os, datetime
 ttl = int(os.environ["TTL_HOURS"]) * 3600
 d = json.load(sys.stdin)
@@ -36,6 +39,9 @@ users = d.get("users", d) if isinstance(d, dict) else d
 now = datetime.datetime.now(datetime.timezone.utc)
 for u in users:
     if u.get("role") == "admin":
+        continue
+    keep = os.environ.get("KEEP_EMAIL_SUFFIX", "")
+    if keep and (u.get("email") or "").endswith(keep):
         continue
     ca = u.get("created_at")
     if not ca:

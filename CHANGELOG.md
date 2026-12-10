@@ -9,6 +9,7 @@ and this repository follows [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Shared demo accounts survive the hourly cleanup.** `demo-cleanup.sh` accepts `KEEP_EMAIL_SUFFIX`: an account whose email ends with it is never deleted, whatever its age.
 - **Demo mode and egress firewall for the public demo.** `docker-compose.demo.yml` sets `KV__SERVER__DEMO_MODE=true`, which makes the core refuse every external connection and hands `KUBUNO_DEMO_MODE=1` to each module (see `DEMO.md`). `install-demo.sh --egress-firewall` adds a per-user ufw egress block for the demo user (loopback restricted to DNS and the app port, private and VPN ranges and the host's own addresses rejected, only TCP 80/443 allowed out), and `DEMO-EXTERNAL-INVENTORY.md` lists, per module, every feature that reaches an external service.
 
 ### Changed
