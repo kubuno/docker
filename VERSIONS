@@ -1,6 +1,6 @@
 # Component → git tag pinned into the all-in-one image.
 # Regenerate with: bash _tools/gen_docker_versions.sh  (never edit by hand)
-core=vectors-v0.1.0
+core=v0.1.16
 app=v0.1.11
 books=v0.1.11
 calendar=v0.1.11
